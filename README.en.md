@@ -96,7 +96,7 @@ Restart DSH (not just the browser). If it still is not there, check step 2 with 
 You are not signed in yet. Sign in through Loomy, then press **Re-check** in the card.
 
 **"No usable Loomy app configuration"?**
-The Loomy desktop app is not installed on this machine (or lives somewhere unusual). Install it, then press **Re-check**.
+The Loomy desktop app is not installed on this machine (or lives somewhere unusual). The plugin probes the usual bundle roots: `/Applications/Loomy.app` on macOS, `%ProgramFiles%\Loomy\resources\.env.prod` and `%LOCALAPPDATA%\Programs\Loomy\...` on Windows. Install it, then press **Re-check** — no DSH restart needed. If Loomy lives elsewhere, point `LOOMY_APP_ENV_FILE` at its `.env.prod`.
 
 **"Sign-in has expired"?**
 Sign in through the Loomy desktop app again, then press **Re-check**.

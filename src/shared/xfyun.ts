@@ -20,8 +20,9 @@
 
 import { constants, createDecipheriv, createHash, createHmac, publicEncrypt, randomUUID, scryptSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { windowsLocalAppData } from './paths.js'
 import { isRecord, safeErrorMessage } from './text.js'
 
 /** The account plane's base URL, exactly as the app embeds it. */
@@ -62,13 +63,74 @@ const IV_LEN = 12
 const TAG_LEN = 16
 const KEY_LEN = 32
 
-/** App-bundle config candidates, in precedence order (macOS first). */
-export function loomyAppEnvCandidates(): string[] {
-  const home = homedir()
-  return [
-    '/Applications/Loomy.app/Contents/Resources/.env.prod',
-    join(home, 'Applications', 'Loomy.app', 'Contents', 'Resources', '.env.prod'),
-  ]
+/** Environment variable that pins the app's `.env.prod` (nonstandard installs / tests). */
+export const LOOMY_APP_ENV_FILE_ENV = 'LOOMY_APP_ENV_FILE'
+
+/**
+ * Every `.env.prod` the Loomy desktop client may ship, in precedence order.
+ *
+ * The bundle layout is platform-specific, which is why the macOS-only list this
+ * used to be left Windows users without SMS login:
+ *
+ * - **macOS** keeps the file under `Contents/Resources`;
+ * - **Windows / Linux** Electron builds keep it in the `resources` directory
+ *   next to the executable. The machine-wide installer lands in
+ *   `%ProgramFiles%`, the per-user one in `%LOCALAPPDATA%\Programs`; both are
+ *   shipped, and 32-bit-on-64-bit hosts also expose `%ProgramW6432%` /
+ *   `%ProgramFiles(x86)%`. Linux distro packages use `/opt`.
+ *
+ * `LOOMY_APP_ENV_FILE` is an **exclusive replacement**, not a priority hint:
+ * when it is set, the defaults are not inspected at all. That is what lets a
+ * user with a custom install root (or a test/CI machine) point at the file
+ * without the plugin guessing — the same contract as
+ * `LOOMY_AUTH_SESSION_FILE` for the sign-in file.
+ */
+export function loomyAppEnvCandidates(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): string[] {
+  const override = env[LOOMY_APP_ENV_FILE_ENV]
+  if (typeof override === 'string' && override.trim().length > 0) return [resolve(override.trim())]
+
+  const candidates: string[] = []
+  if (platform === 'darwin') {
+    candidates.push(
+      '/Applications/Loomy.app/Contents/Resources/.env.prod',
+      join(home, 'Applications', 'Loomy.app', 'Contents', 'Resources', '.env.prod'),
+    )
+  } else if (platform === 'win32') {
+    // `ProgramW6432` and `ProgramFiles(x86)` are absent on 32-bit Windows (fine)
+    // and may repeat `ProgramFiles`; de-duplication below keeps precedence sane.
+    for (const root of [env['ProgramFiles'], env['ProgramW6432'], env['ProgramFiles(x86)']]) {
+      if (typeof root !== 'string' || root.trim().length === 0) continue
+      candidates.push(join(root.trim(), 'Loomy', 'resources', '.env.prod'))
+    }
+    const localAppData = windowsLocalAppData(env, home)
+    candidates.push(
+      join(localAppData, 'Programs', 'Loomy', 'resources', '.env.prod'),
+      // Some installers unpack the app tree directly under Local AppData
+      // instead of nesting it under `Programs`.
+      join(localAppData, 'Loomy', 'resources', '.env.prod'),
+    )
+  } else {
+    candidates.push(
+      '/opt/Loomy/resources/.env.prod',
+      '/opt/loomy/resources/.env.prod',
+      '/usr/lib/loomy/resources/.env.prod',
+      '/usr/lib/Loomy/resources/.env.prod',
+    )
+  }
+
+  // De-duplicate while preserving precedence.
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue
+    seen.add(candidate)
+    unique.push(candidate)
+  }
+  return unique
 }
 
 function parseDotenv(text: string): Record<string, string> {
@@ -112,13 +174,19 @@ let cachedConfig: ResolvedXfyunConfig | undefined
 /**
  * Resolve the app's account credentials.
  *
- * A *missing* result is cached (re-probing every card render would reread the
- * app bundle for nothing); a *corrupt* payload is not, so reinstalling the app
- * is picked up on the next attempt.
+ * Only a **successful** resolution is cached. A cached "missing" would make the
+ * card's「重新检测」promise false: a user who installs (or moves) Loomy after the
+ * first failed attempt must not have to restart DSH. Re-probing a handful of
+ * `stat` calls on an explicit send-code press costs nothing.
  */
-export function resolveXfyunConfig(): ResolvedXfyunConfig {
+export function resolveXfyunConfig(options: {
+  platform?: NodeJS.Platform
+  env?: Record<string, string | undefined>
+  home?: string
+} = {}): ResolvedXfyunConfig {
   if (cachedConfig !== undefined) return cachedConfig
-  for (const path of loomyAppEnvCandidates()) {
+  const candidates = loomyAppEnvCandidates(options.platform, options.env, options.home)
+  for (const path of candidates) {
     if (!existsSync(path)) continue
     try {
       const env = decryptLoomyEnv(readFileSync(path, 'utf8'))
@@ -130,12 +198,12 @@ export function resolveXfyunConfig(): ResolvedXfyunConfig {
       continue
     }
   }
-  cachedConfig = {
+  return {
     kind: 'missing',
     problem:
-      '没有找到可用的 Loomy 应用配置（需要本机安装 Loomy 桌面端）。安装后点「重新检测」即可，无需重启 DSH。',
+      `没有找到可用的 Loomy 应用配置（需要本机安装 Loomy 桌面端）。已查找：${candidates.join('、')}。` +
+      `安装后点「重新检测」即可，无需重启 DSH；若 Loomy 装在其它位置，把它的 .env.prod 路径写进环境变量 ${LOOMY_APP_ENV_FILE_ENV}。`,
   }
-  return cachedConfig
 }
 
 /** Forget the cached config (tests; or after the app is reinstalled). */

@@ -146,6 +146,7 @@ export {
   configFromEnv,
   decryptLoomyEnv,
   loomyAppEnvCandidates,
+  LOOMY_APP_ENV_FILE_ENV,
   resolveXfyunConfig,
   resetXfyunConfigCache,
   sendSmsCode,

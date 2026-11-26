@@ -96,7 +96,7 @@ Loomy · 40,500 积分
 说明还没登录。打开 Loomy 桌面端登录一次，然后到设置卡片点 **重新检测**。
 
 **提示「没有找到可用的 Loomy 应用配置」？**
-这台电脑没装 Loomy 桌面端，或者装的位置不常见。装上之后点 **重新检测**。
+这台电脑没装 Loomy 桌面端，或者装的位置不常见。插件会自动找 macOS 的 `/Applications/Loomy.app`、Windows 的 `%ProgramFiles%\Loomy\resources\.env.prod`（以及 `%LOCALAPPDATA%\Programs\Loomy` 这种按用户安装的位置）。装上之后点 **重新检测** 即可，不用重启 DSH。装到其它盘或改过目录名的话，把 `.env.prod` 的完整路径写进环境变量 `LOOMY_APP_ENV_FILE`。
 
 **提示「登录态已失效」？**
 在 Loomy 桌面端重新登录一次，然后到设置卡片点 **重新检测**。
