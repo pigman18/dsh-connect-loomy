@@ -16,3 +16,9 @@ lib/
 # team state / memory (never shipped)
 .agent-teams/
 .memsearch/
+
+# `pnpm run snapshot` output: a rendering of the built card for eyeballing,
+# never an input. Regenerate it rather than committing a stale picture.
+tests/client/rendered-card.html
+tests/client/rendered-card-preview.html
+tests/client/rendered-card.png

@@ -103,7 +103,8 @@
     "check": "pnpm run typecheck && pnpm run build && pnpm run test",
     "pretest": "pnpm run build",
     "prepack": "pnpm run build",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "snapshot": "node tests/client/render-snapshot.mjs"
   },
   "dsh": {
     "bundle": {

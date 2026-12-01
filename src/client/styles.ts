@@ -547,16 +547,48 @@ export const CARD_CSS = `
 `
 
 /**
- * Inject the stylesheet once per document. Safe to call during render: it is
- * idempotent and a no-op outside a DOM (SSR, tests without jsdom).
+ * A short, stable-per-content stamp for this stylesheet.
+ *
+ * The tag id has to change when the CSS does. Keying it on the plugin name alone
+ * made every restyle invisible in a browser that already had the old tag: the
+ * dedupe below found `style[data-plugin-css="…"]`, returned, and the new rules
+ * were never inserted — while the JSX, which React does replace, kept updating.
+ * The symptom was a card that showed *some* of a change (the dot, the label) and
+ * none of the rest (borders, rails, chips), which reads as "the plugin ignored
+ * me" instead of "the stylesheet is stale".
+ *
+ * A 32-bit FNV-1a over the text is enough: this only distinguishes builds, and a
+ * collision would merely reuse an older sheet with the same tag id — the exact
+ * situation we are fixing, not a correctness problem.
+ */
+function styleStampOf(css: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < css.length; index += 1) {
+    hash ^= css.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
+}
+
+/**
+ * Inject the stylesheet once per document, replacing a stale one.
+ *
+ * Safe to call during render: idempotent for a given CSS text, and a no-op
+ * outside a DOM (SSR, tests without jsdom).
  */
 export function ensureStyles(): void {
   if (typeof document === 'undefined') return
-  const existing = document.querySelector(`style[data-plugin-css="${STYLE_TAG_ID}"]`)
-  if (existing !== null) return
+  const tagId = `${STYLE_TAG_ID}?v=${styleStampOf(CARD_CSS)}`
+  // Anything this plugin previously injected is ours to remove, whatever stamp
+  // it carried — otherwise a hot reload would stack a new sheet beside the old
+  // one and the old rules (same selectors, later in the sheet) could still win.
+  for (const stale of Array.from(document.querySelectorAll('style[data-plugin="dsh-connect-loomy"]'))) {
+    if ((stale as HTMLStyleElement).dataset.pluginCss !== tagId) stale.remove()
+  }
+  if (document.querySelector(`style[data-plugin-css="${tagId}"]`) !== null) return
   const tag = document.createElement('style')
   tag.dataset.plugin = 'dsh-connect-loomy'
-  tag.dataset.pluginCss = STYLE_TAG_ID
+  tag.dataset.pluginCss = tagId
   tag.textContent = CARD_CSS
   document.head.appendChild(tag)
 }
