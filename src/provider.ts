@@ -246,6 +246,15 @@ export interface ProviderDeps {
    * simply means that route does not exist.
    */
   pool?: AccountPool
+  /**
+   * Remember which model an account was asked to run, so the points ledger can
+   * later prove whether the upstream billed that model or something else.
+   *
+   * Called once per dispatched call with the account that will pay and the model
+   * id that went on the wire. Optional: a host that never reads credits has no
+   * ledger to compare against, so the check simply never fires.
+   */
+  noteRequestedModel?: (accountId: string, model: string, at: number) => void
   precheck: (
     session: string,
     options?: { force?: boolean },
@@ -318,7 +327,12 @@ class LoomyAdapter extends PiAiAdapter {
    * function on the shared config, so the only way to give *this* call a
    * specific account is to carry the pick alongside its async context.
    */
-  private readonly poolContext = new AsyncLocalStorage<{ accountId?: string; session?: string }>()
+  private readonly poolContext = new AsyncLocalStorage<{
+    accountId?: string
+    session?: string
+    /** Model id this call dispatched; the ledger check needs it. */
+    model?: string
+  }>()
 
   constructor(
     config: PiAiAdapterOptions,
@@ -328,7 +342,7 @@ class LoomyAdapter extends PiAiAdapter {
   }
 
   /** The per-call context `resolveApiKey` writes its pick into. */
-  poolContextForResolve(): { accountId?: string; session?: string } | undefined {
+  poolContextForResolve(): { accountId?: string; session?: string; model?: string } | undefined {
     return this.poolContext.getStore()
   }
 
@@ -376,7 +390,10 @@ class LoomyAdapter extends PiAiAdapter {
     }
     const self = this
     return (async function* accounted(): AsyncGenerator<StreamChunk, void, undefined> {
-      const context: { accountId?: string; session?: string } = {}
+      // `options.model` is the id that goes on the wire, and it is known before
+      // the first chunk — so the correlation timestamp is the dispatch moment,
+      // not "whenever the model first spoke".
+      const context: { accountId?: string; session?: string; model?: string } = { model: options.model }
       const iterator = self.guardForPool(invoke(), context)[Symbol.asyncIterator]()
       for (;;) {
         const step = await self.poolContext.run(context, () => iterator.next())
@@ -395,10 +412,18 @@ class LoomyAdapter extends PiAiAdapter {
    */
   async *guardForPool(
     upstream: AsyncIterable<StreamChunk>,
-    context: { accountId?: string; session?: string },
+    context: { accountId?: string; session?: string; model?: string },
   ): AsyncGenerator<StreamChunk, void, undefined> {
     const pool = this.deps.pool
     let contentSeen = false
+    // Record what this account was asked to run *before* the stream is read, so
+    // the moment the request is on the wire is the timestamp the ledger is
+    // correlated against. Doing it on the first chunk would miss a call that
+    // fails without producing one — and a silent model swap is exactly the kind
+    // of failure that produces nothing.
+    if (context.accountId !== undefined && context.model !== undefined) {
+      this.deps.noteRequestedModel?.(context.accountId, context.model, Date.now())
+    }
     try {
       for await (const chunk of this.guard(upstream)) {
         if (chunkHasContent(chunk)) contentSeen = true

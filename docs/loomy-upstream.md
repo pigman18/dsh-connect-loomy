@@ -22,6 +22,23 @@
    `Authorization: Bearer <session>`（缺 Bearer 前缀会得到 `100002 缺少 token`）。`[实测]`
 3. **未知模型静默回落**：请求体里写任何不存在的 `model`（含空串/缺字段/大小写不符），上游
    **200 且改跑默认模型 `spark-x2.6`**，`points_consumed: 0`。只有图片模型会 404。`[实测]`
+
+   > **2026-12-01 更正（重要）：白名单防不住这个回落。** 上面这条曾推导出「用 `/models`
+   > 白名单校验、UI 只提供目录内模型即可」。实测证明该结论**不成立**：请求目录**内**的合法
+   > id（`DeepSeek-V4.1-Flash`、`GLM-5.3-Flash`、`qwen3.8-flash`、
+   > `deepseek-v4-flash-1017`）时，响应 `model` 字段**原样回显请求值**，但
+   > ——
+   > - 积分流水 `/points/records` 的 `modelName` **一律**记成 `spark-x2.6-low`；
+   > - 故意触发 400 时，`error.metadata.provider_name` 对五个不同厂商的 id
+   >   全部是 `iflytek-spark-loomy-2`；
+   > - 直接问模型「你是哪个厂商训练的」，`DeepSeek-V4.1-Flash` 与 `GLM-5.3-Flash`
+   >   都答「科大讯飞，讯飞星火大模型」。
+   >
+   > 即：**外层 OpenAI 兼容层伪造 `model` 回显，内层推理统一路由到固定后端。**
+   > 响应里的 `model` 字段因此**不能**用作「实际跑了哪个模型」的证据（Q8 那条只说
+   > 「可能被改写」，实际是「会被原样伪造」）；能用的证据只有**积分流水**
+   > 与错误里的 `provider_name`。取证方法：发一条 `content` 为空的消息触发 400，
+   > 读 `error.metadata.provider_name`。`[实测]`
 4. **推理链吃 `max_tokens`**：非流式 `content:""` + `finish_reason:"length"` 是**合法**的长度截断
    （token 全花在 `reasoning_content` 上），不是空响应。`[实测]`
 5. **流式末帧有独立 usage 帧**：`choices: []`，`usage.points_consumed` 是 Loomy 平台积分字段
@@ -655,7 +672,7 @@ data: [DONE]
 | Q5 | reasoning 吃 `max_tokens`，`content:""` + `length` 合法 | `[实测]` | 不把空 content 当失败；`length` 映射为截断；必要时放大 `max_tokens` |
 | Q6 | usage 帧 `choices: []` | `[实测]` | SSE 解析对 choices 缺失/为空做保护 |
 | Q7 | 不传 `stream_options.include_usage` 也有 usage 帧 | `[实测]` | 不要为了 usage 强加参数（但传了也无害） |
-| Q8 | 响应 `model` 可能被改写 | `[实测]` | 以响应为准记录实际模型；不要用响应 model 反查成本 |
+| Q8 | 响应 `model` 可能被改写 — **2026-12-01 更正：会对合法 id 原样伪造** | `[实测]` | **不可**用响应 model 判断实际跑的模型；只能看积分流水 `modelName` 与错误里的 `provider_name`（见 §0.3 的更正） |
 | Q9 | 远程图片 URL 失败（~92s→400），仅 data URL 可用 | `[实测]` | 统一转 base64 data URL（≤10MB），或明确报“不支持远程图” |
 | Q10 | **失败的付费请求也可能扣分**（远程图 400 仍生成 1 分 debit） | `[实测]` | 积分卡按 ledger 读真值；不要假设“失败=不扣分” |
 | Q11 | 三种错误方言混用 | `[实测]` | 先试 envelope，再试 `{error}`，最后纯文本 |

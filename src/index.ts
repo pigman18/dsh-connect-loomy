@@ -23,7 +23,7 @@
 
 import { randomBytes } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { resolveImageAttachmentAccess, type AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
+import { LlmError, resolveImageAttachmentAccess, type AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -38,7 +38,7 @@ import { stateFilePath } from './shared/paths.js'
 import { createAuthDiscovery } from './shared/discover.js'
 import { authSessionCandidatesWithPlugin, defaultPluginStorageDir } from './plugin-auth.js'
 import { createLoginService } from './login.js'
-import { createAccountPool, NO_POINTS_CODE, POOL_ROUTE } from './pool.js'
+import { createAccountPool, findModelMismatch, MODEL_MISMATCH_CODE, NO_POINTS_CODE, POOL_ROUTE, type RequestedModel } from './pool.js'
 import { accountIdOf, createAccountsStore, type AccountRoute } from './accounts.js'
 import { displayPhone, displayUserId } from './shared/text.js'
 import { createSessionPrecheck } from './auth.js'
@@ -179,10 +179,17 @@ export { createLoginService, SEND_CODE_COOLDOWN_MS, SMS_EXPIRES_MS } from './log
 export {
   createAccountPool,
   disqualifiesAccount,
+  findModelMismatch,
+  modelIdentityOf,
   DEFAULT_POOL_COOLDOWN_MS,
+  MODEL_MISMATCH_CODE,
   POOL_ROUTE,
   NO_POINTS_CODE,
   type AccountPool,
+  type ModelMismatch,
+  type PoolEntryView,
+  type PoolHealth,
+  type RequestedModel,
 } from './pool.js'
 
 /**
@@ -258,8 +265,16 @@ export function apply(ctx: Context, config: LoomyConfig): void {
    *    healthy the call fails with every account's reason instead of quietly
    *    using an account the user was told is unusable.
    *
-   * "Benched" covers dead sessions, upstream refusals and an account with no
-   * spendable points left (see `creditsForAccount`, which marks those).
+   * "Benched" covers dead sessions, upstream refusals, an account caught billing
+   * a different model than requested (`MODEL_MISMATCH_CODE`), and an account with
+   * no spendable points left (see `creditsForAccount`, which marks those).
+   *
+   * **Every account benched is a hard stop, not a fallback.** It throws
+   * `INVALID_REQUEST` — the code the host and the OpenAI-compatible surfaces map
+   * to HTTP 400 — instead of returning `found: false`, which the provider turned
+   * into `MISSING_CREDENTIAL` ("sign in again") even when the real reason was
+   * "every account is on cooldown". One of those the user can fix by waiting;
+   * the other sends them to re-login for nothing.
    */
   const sessionForRoute = async (_route: string): Promise<AuthSnapshot> => {
     const stateNow = await state.load()
@@ -278,27 +293,31 @@ export function apply(ctx: Context, config: LoomyConfig): void {
         })
         .join('；')
 
+    const allBenched = (): never => {
+      throw new LlmError(
+        `所有账号当前都不可用，已停止调用，避免继续用坏账号失败。原因——${benchedSummary()}。`
+          + '可稍后重试（冷却到期会自动恢复），或到设置卡片里重新登录相应账号。',
+        'INVALID_REQUEST',
+      )
+    }
+
     const rotate = stateNow.poolEnabled !== false && stored.length > 1
     let chosen: (typeof stored)[number] | undefined
     if (rotate) {
-      if (usable.length === 0) {
-        return {
-          found: false,
-          sourcePath: 'accounts.json',
-          candidates: [],
-          sourceAccountId: undefined,
-          reason: 'missing',
-          problem: `所有账号当前都不可用，已停止调用，避免用坏账号继续失败。原因——${benchedSummary()}。可在输入框旁的账号抽屉里点「刷新」重试，或重新登录相应账号。`,
-        }
-      }
+      if (usable.length === 0) return allBenched()
       const pick = await pool.pick()
-      chosen = pick.kind === 'empty' ? undefined : pick.account
+      if (pick.kind === 'empty') return auth.read()
+      if (pick.kind === 'none-healthy') return allBenched()
+      chosen = pick.account
     } else {
       const selected = stored.find((account) => account.id === stateNow.activeAccountId)
       chosen =
         selected !== undefined && usable.includes(selected)
           ? selected
           : (usable[0] ?? undefined)
+      // No healthy account to fall back to: the selected one is out and nothing
+      // else can serve, so answer with the reason rather than the desktop file.
+      if (chosen === undefined) return allBenched()
     }
 
     if (chosen === undefined) return auth.read()
@@ -354,6 +373,53 @@ export function apply(ctx: Context, config: LoomyConfig): void {
    * balance to another.
    */
   const creditsByAccountId = new Map<string, ReturnType<typeof createCreditsCache>>()
+  /**
+   * The model each account was last asked to run.
+   *
+   * In memory only, and deliberately so: it exists to correlate one outbound
+   * request with the ledger row it later produces. The ledger lags the request
+   * by tens of seconds, so a persisted value would survive a restart and match
+   * against unrelated rows. Losing it on restart costs one unverified call.
+   */
+  const requestedModels = new Map<string, RequestedModel>()
+  /** Accounts with a check in flight, so concurrent calls cannot double-schedule. */
+  const checksInFlight = new Set<string>()
+  /**
+   * How long after a call to look for its ledger row.
+   *
+   * The row lags the request by tens of seconds (measured 5–35 s on 2026-12-01),
+   * and reading too early finds nothing — which is indistinguishable from
+   * "everything agrees", so the check would silently never fire.
+   */
+  const LEDGER_CHECK_DELAY_MS = 45_000
+  /**
+   * Set below, once `creditsForAccount` exists.
+   *
+   * A separate binding rather than a forward reference inside the scheduler: a
+   * `const` referenced from a closure that runs later *works*, but only until
+   * someone calls the scheduler before that line executes — at which point it
+   * throws a TDZ error from inside a background timer, where nobody would see
+   * it. Assigning after the definition makes the order explicit.
+   */
+  let verifyAccountLedger: (accountId: string) => Promise<void> = async () => undefined
+  /**
+   * Remember what this account was asked to run, so the ledger can be checked.
+   *
+   * Also schedules the check, because the card-driven one only runs when
+   * something reads `/credits`: a user who never opens the settings card would
+   * otherwise keep paying for the wrong model forever.
+   */
+  const noteRequestedModel = (accountId: string, model: string, at: number): void => {
+    requestedModels.set(accountId, { model, at })
+    if (checksInFlight.has(accountId)) return
+    checksInFlight.add(accountId)
+    const timer = setTimeout(() => {
+      checksInFlight.delete(accountId)
+      void verifyAccountLedger(accountId)
+    }, LEDGER_CHECK_DELAY_MS)
+    // Never hold the process open for a background verification.
+    timer.unref?.()
+  }
   const creditsForAccount = (account: { id: string; session: string }): ReturnType<typeof createCreditsCache> => {
     let cache = creditsByAccountId.get(account.id)
     if (cache === undefined) {
@@ -368,24 +434,94 @@ export function apply(ctx: Context, config: LoomyConfig): void {
         pageSize: () => live(config.creditsPageSize),
         ttlMs: () => live(config.creditsTtlMs),
       })
-      // An account with nothing left to spend is unusable in exactly the way a
-      // dead session is: the next call would fail. Reading the balance is the
-      // only moment we learn that, so mark it here (and only here — a zero
-      // balance is not an error, it is a fact about the account).
       cache = {
         read: async (readOptions) => {
           const result = await inner.read(readOptions)
-          if (result.kind === 'ok' && result.credits.availableBalance <= 0) {
+          if (result.kind !== 'ok') return result
+          // An account with nothing left to spend is unusable in exactly the way
+          // a dead session is: the next call would fail. Reading the balance is
+          // the only moment we learn that, so mark it here (and only here — a
+          // zero balance is not an error, it is a fact about the account).
+          if (result.credits.availableBalance <= 0) {
             await accounts
               .markUnavailable(account.id, NO_POINTS_CODE, '积分不足（可用余额为 0），暂不参与轮换')
               .catch(() => undefined)
+            return result
           }
+          // Same idea for the billed model: the ledger is the only place the
+          // upstream admits which model it actually ran, and it is right here in
+          // the response we just fetched. Checking it costs nothing extra.
+          await checkBilledModel(account.id, result.credits.records)
           return result
         },
       }
       creditsByAccountId.set(account.id, cache)
     }
     return cache
+  }
+
+  /**
+   * Bench an account whose ledger proves the upstream billed another model.
+   *
+   * This is the whole feature: `docs/loomy-upstream.md` §0.3 documents that an
+   * unknown or renamed id silently falls back to the default model, and a live
+   * run on 2026-12-01 showed a **known** id doing the same — every request left
+   * as `DeepSeek-V4.1-Flash` and every ledger row said `spark-x2.6-low`. The
+   * plugin cannot make the upstream honour the id, so it does the one thing it
+   * can: stop spending that account and say why.
+   *
+   * Only one mark per proven mismatch. The card re-reads credits every minute;
+   * re-marking would push `unavailableAt` forward on each refresh and the
+   * cooldown would never lapse — the account would be benched by the pass that
+   * was supposed to be checking on it.
+   */
+  const checkBilledModel = async (
+    accountId: string,
+    records: ReadonlyArray<{ direction: string; createdAt: number; model?: string }>,
+  ): Promise<void> => {
+    const requested = requestedModels.get(accountId)
+    if (requested === undefined) return
+    const mismatch = findModelMismatch(records, requested)
+    if (mismatch === undefined) return
+    // One verdict per request: drop it first so a second read of the same
+    // ledger cannot re-apply the mark.
+    requestedModels.delete(accountId)
+    const current = (await accounts.list({ force: false })).find((entry) => entry.id === accountId)
+    if (
+      current !== undefined &&
+      current.unavailableCode === MODEL_MISMATCH_CODE &&
+      current.unavailableMessage?.includes(mismatch.billed) === true
+    ) {
+      return
+    }
+    await accounts
+      .markUnavailable(
+        accountId,
+        MODEL_MISMATCH_CODE,
+        `上游实际计费模型与请求不一致：请求 ${mismatch.requested}，流水记 ${mismatch.billed}。`
+          + '已暂停该账号的轮换，冷却到期后会自动重试。',
+      )
+      .catch(() => undefined)
+  }
+
+  /**
+   * One post-call verification: read this account's ledger and run the check.
+   *
+   * Assigned only now, after `creditsForAccount` exists — see `verifyAccountLedger`
+   * for why the order is explicit rather than a forward reference.
+   */
+  verifyAccountLedger = async (accountId: string): Promise<void> => {
+    try {
+      const stored = await accounts.list({ force: true })
+      const entry = stored.find((candidate) => candidate.id === accountId)
+      if (entry === undefined) return
+      // `force` so this is a real upstream read, not an answer cached before the
+      // call landed. `creditsForAccount.read` is what runs `checkBilledModel`.
+      await creditsForAccount(entry).read({ force: true })
+    } catch {
+      // A verification that fails must never affect the conversation that
+      // scheduled it: the next call simply checks again.
+    }
   }
 
   /** Slot-1 cache — what `/credits` reports when the card names no route. */
@@ -419,6 +555,7 @@ export function apply(ctx: Context, config: LoomyConfig): void {
     readSession: () => auth.read(),
     sessionForRoute,
     pool,
+    noteRequestedModel,
     precheck,
     logger: ctx.logger,
     // Image input is served through the host's durable attachment service.

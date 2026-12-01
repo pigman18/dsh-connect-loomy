@@ -133,6 +133,11 @@ export interface LoomyAccountRow {
   unavailableAt?: number
   unavailableCode?: string
   unavailableMessage?: string
+  /** `cooling` recovers by itself at `recoversAt`; `unusable` needs the user. */
+  health?: 'available' | 'cooling' | 'unusable'
+  recoversAt?: number
+  /** Present when the bench came from the billed-model check. */
+  modelMismatch?: { requested?: string; billed?: string }
 }
 
 /** `GET /accounts` */

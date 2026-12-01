@@ -11,7 +11,7 @@
 
 import { useState } from 'react'
 import type { LoomyAccountRow, LoomyAccounts } from '../api.js'
-import { formatCount } from '../format.js'
+import { formatCount, formatDateTime } from '../format.js'
 import { Badge, CardButton, Notice } from './common.js'
 import { type Loadable, loadableMessage, type LoomyT } from './types.js'
 
@@ -72,7 +72,11 @@ export function AccountsList({
           {balanceOf(row, creditsByAccount, t) === null ? null : (
             <span className="loomy-acct-credits">{balanceOf(row, creditsByAccount, t)}</span>
           )}
-          {row.unavailable === true ? <Badge tone="danger">{t('accounts.unavailableBadge')}</Badge> : null}
+          {row.unavailable === true ? (
+            <Badge tone="danger">
+              {row.health === 'cooling' ? t('accounts.coolingBadge') : t('accounts.unavailableBadge')}
+            </Badge>
+          ) : null}
           <span className="loomy-toolbar-spacer" />
           <span className="loomy-acct-actions">
             {row.origin === 'desktop' ? (
@@ -124,7 +128,17 @@ export function AccountsList({
             )}
           </span>
           {row.unavailable === true && row.unavailableMessage !== undefined ? (
-            <p className="loomy-row-note">{row.unavailableMessage}</p>
+            <p className="loomy-row-note">
+              {row.modelMismatch?.billed === undefined
+                ? row.unavailableMessage
+                : t('accounts.modelMismatch', {
+                    requested: row.modelMismatch.requested ?? '—',
+                    billed: row.modelMismatch.billed,
+                  })}
+              {row.health === 'cooling' && row.recoversAt !== undefined
+                ? ` ${t('accounts.coolingUntil', { at: formatDateTime(row.recoversAt) })}`
+                : null}
+            </p>
           ) : null}
         </div>
       ))}

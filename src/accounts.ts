@@ -265,9 +265,28 @@ export interface ImportResult {
   reassigned: number
 }
 
+/**
+ * Recover the two model ids from a mismatch message.
+ *
+ * The message is the only place they are stored today. Parsing it is acceptable
+ * because **this module wrote it** (`src/index.ts`), so the shape is a local
+ * contract, not a guess about upstream wording — and a message that does not
+ * match simply yields an empty object, which the card renders as a plain reason.
+ */
+export function parseMismatchOf(message: string | undefined): { requested?: string; billed?: string } {
+  if (message === undefined) return {}
+  const match = /请求\s*(.+?)\s*，流水记\s*(.+?)。/u.exec(message)
+  if (match === null) return {}
+  const requested = match[1]?.trim()
+  const billed = match[2]?.trim()
+  return {
+    ...(requested === undefined || requested.length === 0 ? {} : { requested }),
+    ...(billed === undefined || billed.length === 0 ? {} : { billed }),
+  }
+}
+
 /** Route display name for one account. */
-export function routeDisplayName(account: Pick<StoredAccount, 'slot' | 'label' | 'phone'>): string {
-  const identity = account.label?.trim() || displayPhone(account.phone) || `账号 ${account.slot}`
+export function routeDisplayName(account: Pick<StoredAccount, 'slot' | 'label' | 'phone'>): string {  const identity = account.label?.trim() || displayPhone(account.phone) || `账号 ${account.slot}`
   // The picker groups models by this name, and the name of a group is the
   // account: 'Loomy · 18912342700' made every row start with the same word and
   // hid the only part that differs. Product context is already given by the
@@ -696,6 +715,19 @@ export interface StoredAccountView {
   unavailableAt?: number
   unavailableCode?: string
   unavailableMessage?: string
+  /**
+   * `cooling` returns on its own; `unusable` needs the user (a dead session).
+   * The card words the row from this, so "wait 4 min" and "sign in again" never
+   * render as the same sentence.
+   */
+  health?: 'available' | 'cooling' | 'unusable'
+  /** When a cooling account returns, in epoch ms. Absent otherwise. */
+  recoversAt?: number
+  /**
+   * Set when the bench came from the billed-model check: the model this account
+   * was asked for and the one the ledger says was actually charged.
+   */
+  modelMismatch?: { requested?: string; billed?: string }
 }
 
 /**
@@ -709,30 +741,52 @@ export interface StoredAccountView {
  */
 export async function accountsView(
   store: AccountsStore,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; cooldownMs?: number; now?: () => number; mismatchCode?: string } = {},
 ): Promise<StoredAccountView[]> {
   const accounts = await store.list(options)
-  const rows: StoredAccountView[] = accounts.map((account) => ({
-    id: account.id,
-    slot: account.slot,
-    route: routeForSlot(account.slot),
-    displayName: routeDisplayName(account),
-    origin: 'plugin' as const,
-    ...(account.label === undefined ? {} : { label: account.label }),
-    ...(displayPhone(account.phone) === undefined ? {} : { phone: displayPhone(account.phone) }),
-    ...(displayUserId(account.userId) === undefined ? {} : { userId: displayUserId(account.userId) }),
-    addedAt: account.addedAt,
-    ...(account.unavailableAt === undefined
-      ? {}
-      : {
-          unavailable: true,
-          unavailableAt: account.unavailableAt,
-          ...(account.unavailableCode === undefined ? {} : { unavailableCode: account.unavailableCode }),
-          ...(account.unavailableMessage === undefined
-            ? {}
-            : { unavailableMessage: account.unavailableMessage }),
-        }),
-  }))
+  const now = options.now ?? (() => Date.now())
+  const cooldownMs = typeof options.cooldownMs === 'number' ? options.cooldownMs : 10 * 60 * 1000
+  // Same rule as `src/pool.ts`: every bench lapses on its cooldown, and only the
+  // *wording* differs for codes where a countdown would be a promise the plugin
+  // cannot keep. Kept here as data rather than imported from `pool.ts` to avoid a
+  // module cycle; `pool.test` and `model-mismatch.test` pin both spellings.
+  const noPromisedRecovery = (code: string | undefined): boolean =>
+    code === 'MISSING_CREDENTIAL' || code === 'INVALID_CREDENTIAL' || code === 'no_points'
+  const healthOf = (account: StoredAccount): 'available' | 'cooling' | 'unusable' => {
+    if (account.unavailableAt === undefined) return 'available'
+    if (now() - account.unavailableAt >= cooldownMs) return 'available'
+    return noPromisedRecovery(account.unavailableCode) ? 'unusable' : 'cooling'
+  }
+  const rows: StoredAccountView[] = accounts.map((account) => {
+    const health = healthOf(account)
+    const cooling = health === 'cooling' && account.unavailableAt !== undefined
+    return {
+      id: account.id,
+      slot: account.slot,
+      route: routeForSlot(account.slot),
+      displayName: routeDisplayName(account),
+      origin: 'plugin' as const,
+      ...(account.label === undefined ? {} : { label: account.label }),
+      ...(displayPhone(account.phone) === undefined ? {} : { phone: displayPhone(account.phone) }),
+      ...(displayUserId(account.userId) === undefined ? {} : { userId: displayUserId(account.userId) }),
+      addedAt: account.addedAt,
+      health,
+      ...(cooling ? { recoversAt: (account.unavailableAt as number) + cooldownMs } : {}),
+      ...(health === 'available'
+        ? {}
+        : {
+            unavailable: true,
+            ...(account.unavailableAt === undefined ? {} : { unavailableAt: account.unavailableAt }),
+            ...(account.unavailableCode === undefined ? {} : { unavailableCode: account.unavailableCode }),
+            ...(account.unavailableMessage === undefined
+              ? {}
+              : { unavailableMessage: account.unavailableMessage }),
+            ...(account.unavailableCode === 'model_mismatch'
+              ? { modelMismatch: parseMismatchOf(account.unavailableMessage) }
+              : {}),
+          }),
+    }
+  })
 
   const desktop = await store.desktopAccount?.()
   if (desktop !== undefined && !accounts.some((account) => account.session === desktop.session)) {

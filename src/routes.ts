@@ -26,6 +26,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { AuthStore } from './auth.js'
 import type { LoginService } from './login.js'
 import { accountsView, type AccountsStore } from './accounts.js'
+import { DEFAULT_POOL_COOLDOWN_MS } from './pool.js'
 import { accountViewOf, credentialViewOf, nextStepsFor } from './auth.js'
 import { catalogUrls, type CatalogStore } from './catalog.js'
 import { fetchIdentity, type CreditsCache } from './credits.js'
@@ -360,11 +361,26 @@ async function buildPoolView(deps: RouteDeps): Promise<PoolView> {
   const accounts = await deps.accounts.list({ force: false })
   const accountCount = accounts.length
   const active = enabled && accountCount >= 2
+  // Health is what makes "the pool is on but nothing can serve" visible. The
+  // card used to show only the account count, so every account being benched
+  // looked identical to everything being fine. Same clock as `src/pool.ts`.
+  const now = deps.now === undefined ? Date.now() : deps.now()
+  const healthy = accounts.filter(
+    (account) =>
+      account.unavailableAt === undefined || now - account.unavailableAt >= DEFAULT_POOL_COOLDOWN_MS,
+  ).length
   return {
     ok: true,
     enabled,
     accountCount,
     active,
+    healthyCount: healthy,
+    ...(accountCount > 0 && healthy === 0
+      ? {
+          message:
+            '所有账号当前都不可用（冷却中或需要重新登录），调用会直接返回 400。可在冷却到期后重试，或到账号页重新登录。',
+        }
+      : {}),
     ...(enabled && accountCount < 2
       ? { message: '随机分配需要至少两个账号，才会出现在模型选择器里。' }
       : {}),
@@ -670,7 +686,11 @@ export function registerLoomyRoutes(ctx: Context, deps: RouteDeps): void {
         const url = req.url ?? ''
         const match = /[?&]route=([^&]*)/u.exec(url)
         const route = match?.[1] === undefined ? undefined : decodeURIComponent(match[1])
-        const rows = await accountsView(deps.accounts, { force: true })
+        const rows = await accountsView(deps.accounts, {
+          force: true,
+          cooldownMs: DEFAULT_POOL_COOLDOWN_MS,
+          ...(deps.now === undefined ? {} : { now: deps.now }),
+        })
         const payload: AccountsView = {
           ok: true,
           accounts: rows,

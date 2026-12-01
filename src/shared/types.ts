@@ -59,6 +59,8 @@ export interface PoolView {
   enabled: boolean
   /** How many accounts the pool could rotate over right now. */
   accountCount: number
+  /** How many of them are not benched, i.e. how many can actually serve. */
+  healthyCount?: number
   /** The pool route is only *usable* with two or more accounts. */
   active: boolean
   message?: string
@@ -109,6 +111,24 @@ export interface AccountRowView {
   phone?: string
   userId?: string
   addedAt?: number
+  /**
+   * Pool health, as the row renders it.
+   *
+   * `cooling` comes back on its own when `recoversAt` passes; `unusable` needs
+   * the user to sign in again. They are separate values on purpose — one says
+   * "wait", the other says "act", and a single boolean cannot.
+   */
+  unavailable?: boolean
+  unavailableAt?: number
+  unavailableCode?: string
+  unavailableMessage?: string
+  health?: 'available' | 'cooling' | 'unusable'
+  recoversAt?: number
+  /**
+   * Set when the bench came from the billed-model check. The two ids are the
+   * evidence, so the card can name them instead of only saying "不匹配".
+   */
+  modelMismatch?: { requested?: string; billed?: string }
 }
 
 /** `GET /accounts` */

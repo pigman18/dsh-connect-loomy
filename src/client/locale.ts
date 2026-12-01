@@ -90,6 +90,9 @@ export type LoomyLocaleKey =
   | 'accounts.registeredRoutes'
   | 'accounts.switchHint'
   | 'accounts.unavailableBadge'
+  | 'accounts.coolingBadge'
+  | 'accounts.coolingUntil'
+  | 'accounts.modelMismatch'
   | 'accounts.unavailableWhy'
   | 'accounts.titleCount'
   | 'accounts.addedAtShort'
@@ -326,6 +329,10 @@ export const en: Record<LoomyLocaleKey, string> = {
   'accounts.registeredRoutes': 'Routes now in the model picker',
   'accounts.switchHint': 'Switching accounts happens in the model picker: each route below is one account, so picking a model under that route spends that account. The choice is per conversation.',
   'accounts.unavailableBadge': 'skipped by pool',
+  'accounts.coolingBadge': 'cooling down',
+  'accounts.coolingUntil': 'Back in rotation after {at}.',
+  'accounts.modelMismatch':
+    'The upstream billed {billed} for a request that asked for {requested}. This account is paused so the wrong model is not paid for again.',
   'accounts.unavailableWhy': 'The rotation pool is skipping this account for now: {message}',
   'accounts.titleCount': 'Accounts ({count})',
   'accounts.addedAtShort': 'Added {time}',
@@ -566,6 +573,10 @@ export const zh: Record<LoomyLocaleKey, string> = {
   'accounts.registeredRoutes': '模型选择器里当前可用的路由',
   'accounts.switchHint': '切换账号在模型选择器里完成：下面每条路由就是一个账号，选中该路由下的模型就会用这个账号的额度。选择是按会话生效的。',
   'accounts.unavailableBadge': '池已跳过',
+  'accounts.coolingBadge': '冷却中',
+  'accounts.coolingUntil': '{at} 之后自动回到轮换。',
+  'accounts.modelMismatch':
+    '上游把请求 {requested} 实际计费成了 {billed}。这个账号已暂停，避免继续为错模型付费。',
   'accounts.unavailableWhy': '自动轮换暂时跳过这个账号：{message}',
   'accounts.titleCount': '账号（{count}）',
   'accounts.addedAtShort': '添加于 {time}',
