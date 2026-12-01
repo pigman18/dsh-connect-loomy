@@ -92,6 +92,7 @@ export type LoomyLocaleKey =
   | 'accounts.unavailableBadge'
   | 'accounts.coolingBadge'
   | 'accounts.coolingUntil'
+  | 'accounts.mismatchChip'
   | 'accounts.modelMismatch'
   | 'accounts.unavailableWhy'
   | 'accounts.titleCount'
@@ -311,7 +312,7 @@ export const en: Record<LoomyLocaleKey, string> = {
   'accounts.removeConfirm': 'Remove it',
   'accounts.removeHint': 'Removes the sign-in from this machine; adding it back needs an SMS code unless you exported it.',
   'accounts.emptyNoRoute': 'No account. Loomy will not appear in the model picker until you add one.',
-  'accounts.creditsInline': '· {available} pts',
+  'accounts.creditsInline': '{available} pts',
   'accounts.creditsError': '· points unavailable',
   'account.credits.total': 'Total (all accounts)',
   'account.credits.perAccount': 'Per account',
@@ -331,8 +332,9 @@ export const en: Record<LoomyLocaleKey, string> = {
   'accounts.unavailableBadge': 'skipped by pool',
   'accounts.coolingBadge': 'cooling down',
   'accounts.coolingUntil': 'Back in rotation after {at}.',
+  'accounts.mismatchChip': 'wrong model',
   'accounts.modelMismatch':
-    'The upstream billed {billed} for a request that asked for {requested}. This account is paused so the wrong model is not paid for again.',
+    'Back in rotation after {at} · asked for {requested}, billed as {billed}; paused so the wrong model is not paid for again.',
   'accounts.unavailableWhy': 'The rotation pool is skipping this account for now: {message}',
   'accounts.titleCount': 'Accounts ({count})',
   'accounts.addedAtShort': 'Added {time}',
@@ -555,7 +557,7 @@ export const zh: Record<LoomyLocaleKey, string> = {
   'accounts.removeConfirm': '确认移除',
   'accounts.removeHint': '会从本机删除该登录态；除非先导出过，否则重新添加需要验证码。',
   'accounts.emptyNoRoute': '还没有账号。添加之前，模型选择器里不会出现 Loomy。',
-  'accounts.creditsInline': '· {available} 分',
+  'accounts.creditsInline': '{available} 分',
   'accounts.creditsError': '· 积分不可用',
   'account.credits.total': '合计（所有账号）',
   'account.credits.perAccount': '各账号',
@@ -575,8 +577,13 @@ export const zh: Record<LoomyLocaleKey, string> = {
   'accounts.unavailableBadge': '池已跳过',
   'accounts.coolingBadge': '冷却中',
   'accounts.coolingUntil': '{at} 之后自动回到轮换。',
+  'accounts.mismatchChip': '聊串了',
+  // The row truncates this to one line, so the recovery time leads: it is the
+  // only part that changes and the only part the user acts on. The two model ids
+  // follow, because they are the evidence and belong on the row rather than in a
+  // tooltip nobody opens.
   'accounts.modelMismatch':
-    '上游把请求 {requested} 实际计费成了 {billed}。这个账号已暂停，避免继续为错模型付费。',
+    '{at} 后自动回池 · 请求 {requested}，上游按 {billed} 计费，已暂停避免继续为错模型付费。',
   'accounts.unavailableWhy': '自动轮换暂时跳过这个账号：{message}',
   'accounts.titleCount': '账号（{count}）',
   'accounts.addedAtShort': '添加于 {time}',

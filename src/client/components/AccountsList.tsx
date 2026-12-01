@@ -62,86 +62,100 @@ export function AccountsList({
 
   return (
     <div className="loomy-acct-list">
-      {accounts.value.accounts.map((row) => (
-        <div className="loomy-acct-row" key={row.id}>
-          <span className="loomy-acct-identity">{identityOf(row, t)}</span>
-          {row.origin === 'desktop' && row.route.length === 0 ? (
-            <span className="loomy-label">{t('accounts.notRouted')}</span>
-          ) : null}
-          {row.origin === 'desktop' ? <Badge tone="neutral">{t('accounts.originDesktop')}</Badge> : null}
-          {balanceOf(row, creditsByAccount, t) === null ? null : (
-            <span className="loomy-acct-credits">{balanceOf(row, creditsByAccount, t)}</span>
-          )}
-          {row.unavailable === true ? (
-            <Badge tone="danger">
-              {row.health === 'cooling' ? t('accounts.coolingBadge') : t('accounts.unavailableBadge')}
-            </Badge>
-          ) : null}
-          <span className="loomy-toolbar-spacer" />
-          <span className="loomy-acct-actions">
-            {row.origin === 'desktop' ? (
-              <CardButton
-                variant="ghost"
-                onClick={onAdoptDesktop}
-                disabled={adopting || csrfToken === null}
-                title={t('accounts.adoptHint')}
-              >
-                {adopting ? t('accounts.adopting') : t('accounts.adopt')}
-              </CardButton>
-            ) : (
-              <>
-                <CardButton
-                  variant="ghost"
-                  onClick={() => onExportRow(row.id)}
-                  disabled={exportingId === row.id || csrfToken === null}
-                  title={t('accounts.exportRowHint')}
-                >
-                  {exportingId === row.id ? t('accounts.exporting') : t('accounts.exportRow')}
-                </CardButton>
-                {confirm?.id === row.id ? (
-                  <>
+      {accounts.value.accounts.map((row) => {
+        // One row's state, decided once so the dot, the badge and the note can
+        // never disagree (the family's pool card words the same three things).
+        const cooling = row.health === 'cooling'
+        const unusable = row.health === 'unusable'
+        const benched = cooling || unusable
+        return (
+          <div className={`loomy-acct-row${benched ? ' is-benched' : ''}${cooling ? ' is-cooling' : ''}`} key={row.id}>
+            {/* Left rail: the one glanceable signal, coloured by state. */}
+            <span className="loomy-acct-rail" aria-hidden="true" />
+            <span
+              className={`loomy-acct-dot${cooling ? ' is-cooling' : unusable ? ' is-unusable' : ' is-ok'}`}
+              aria-hidden="true"
+            />
+            <div className="loomy-acct-main">
+              <div className="loomy-acct-line">
+                <span className="loomy-acct-identity">{identityOf(row, t)}</span>
+                {row.origin === 'desktop' ? <Badge tone="neutral">{t('accounts.originDesktop')}</Badge> : null}
+                {row.origin === 'desktop' && row.route.length === 0 ? (
+                  <span className="loomy-label">{t('accounts.notRouted')}</span>
+                ) : null}
+                {cooling ? <span className="loomy-acct-chip is-cooling">{t('accounts.coolingBadge')}</span> : null}
+                {unusable ? <span className="loomy-acct-chip is-unusable">{t('accounts.unavailableBadge')}</span> : null}
+                {row.modelMismatch?.billed === undefined ? null : (
+                  <span className="loomy-acct-chip is-mismatch" title={row.unavailableMessage}>
+                    {t('accounts.mismatchChip')}
+                  </span>
+                )}
+                <span className="loomy-toolbar-spacer" />
+                {balanceOf(row, creditsByAccount, t) === null ? null : (
+                  <span className="loomy-acct-credits">{balanceOf(row, creditsByAccount, t)}</span>
+                )}
+                <span className="loomy-acct-actions">
+                  {row.origin === 'desktop' ? (
                     <CardButton
                       variant="ghost"
-                      onClick={() => {
-                        setConfirm(null)
-                        onRemove(row.id)
-                      }}
-                      disabled={removingId === row.id || csrfToken === null}
+                      onClick={onAdoptDesktop}
+                      disabled={adopting || csrfToken === null}
+                      title={t('accounts.adoptHint')}
                     >
-                      {removingId === row.id ? t('accounts.removing') : t('accounts.removeConfirm')}
+                      {adopting ? t('accounts.adopting') : t('accounts.adopt')}
                     </CardButton>
-                    <CardButton variant="ghost" onClick={() => setConfirm(null)}>
-                      {t('common.cancel')}
-                    </CardButton>
-                  </>
-                ) : (
-                  <CardButton
-                    variant="ghost"
-                    onClick={() => setConfirm({ id: row.id })}
-                    disabled={removingId === row.id || csrfToken === null}
-                    title={t('accounts.removeHint')}
-                  >
-                    {t('accounts.remove')}
-                  </CardButton>
-                )}
-              </>
-            )}
-          </span>
-          {row.unavailable === true && row.unavailableMessage !== undefined ? (
-            <p className="loomy-row-note">
-              {row.modelMismatch?.billed === undefined
-                ? row.unavailableMessage
-                : t('accounts.modelMismatch', {
-                    requested: row.modelMismatch.requested ?? '—',
-                    billed: row.modelMismatch.billed,
-                  })}
-              {row.health === 'cooling' && row.recoversAt !== undefined
-                ? ` ${t('accounts.coolingUntil', { at: formatDateTime(row.recoversAt) })}`
-                : null}
-            </p>
-          ) : null}
-        </div>
-      ))}
+                  ) : (
+                    <>
+                      <CardButton
+                        variant="ghost"
+                        onClick={() => onExportRow(row.id)}
+                        disabled={exportingId === row.id || csrfToken === null}
+                        title={t('accounts.exportRowHint')}
+                      >
+                        {exportingId === row.id ? t('accounts.exporting') : t('accounts.exportRow')}
+                      </CardButton>
+                      {confirm?.id === row.id ? (
+                        <>
+                          <CardButton
+                            variant="ghost"
+                            onClick={() => {
+                              setConfirm(null)
+                              onRemove(row.id)
+                            }}
+                            disabled={removingId === row.id || csrfToken === null}
+                          >
+                            {removingId === row.id ? t('accounts.removing') : t('accounts.removeConfirm')}
+                          </CardButton>
+                          <CardButton variant="ghost" onClick={() => setConfirm(null)}>
+                            {t('common.cancel')}
+                          </CardButton>
+                        </>
+                      ) : (
+                        <CardButton
+                          variant="ghost"
+                          onClick={() => setConfirm({ id: row.id })}
+                          disabled={removingId === row.id || csrfToken === null}
+                          title={t('accounts.removeHint')}
+                        >
+                          {t('accounts.remove')}
+                        </CardButton>
+                      )}
+                    </>
+                  )}
+                </span>
+              </div>
+              {/* Second line: only when there is something to say. The family's
+                  card puts the reason here, in the same small grey voice, and
+                  keeps the row one line when the account is fine. */}
+              {benched && row.unavailableMessage !== undefined ? (
+                <p className="loomy-acct-note" title={noteOf(row, t)}>
+                  {noteOf(row, t)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -160,9 +174,29 @@ function balanceOf(
   return t('accounts.creditsInline', { available: formatCount(entry.available) })
 }
 
+/**
+ * The second line's sentence.
+ *
+ * A mismatch leads with its recovery time and then names both models, because
+ * the row truncates to one line: the time is what the user acts on, and the two
+ * ids are the evidence that this is not just "it broke". Everything else falls
+ * back to the host's own message, which is already executable.
+ */
+function noteOf(row: LoomyAccountRow, t: LoomyT): string {
+  const recoverAt = row.recoversAt === undefined ? undefined : formatDateTime(row.recoversAt)
+  if (row.modelMismatch?.billed !== undefined) {
+    return t('accounts.modelMismatch', {
+      at: recoverAt ?? '—',
+      requested: row.modelMismatch.requested ?? '—',
+      billed: row.modelMismatch.billed,
+    })
+  }
+  const reason = row.unavailableMessage ?? ''
+  return recoverAt === undefined ? reason : `${reason} ${t('accounts.coolingUntil', { at: recoverAt })}`
+}
+
 /** What to call this account: its label, else the phone, else its slot. */
-function identityOf(row: LoomyAccountRow, t: LoomyT): string {
-  const label = row.label?.trim()
+function identityOf(row: LoomyAccountRow, t: LoomyT): string {  const label = row.label?.trim()
   if (label !== undefined && label.length > 0) return label
   if (row.phone !== undefined && row.phone.length > 0) return row.phone
   if (row.origin === 'desktop') return t('accounts.desktopSignIn')

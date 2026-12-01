@@ -416,14 +416,15 @@ class LoomyAdapter extends PiAiAdapter {
   ): AsyncGenerator<StreamChunk, void, undefined> {
     const pool = this.deps.pool
     let contentSeen = false
-    // Record what this account was asked to run *before* the stream is read, so
-    // the moment the request is on the wire is the timestamp the ledger is
-    // correlated against. Doing it on the first chunk would miss a call that
-    // fails without producing one — and a silent model swap is exactly the kind
-    // of failure that produces nothing.
-    if (context.accountId !== undefined && context.model !== undefined) {
-      this.deps.noteRequestedModel?.(context.accountId, context.model, Date.now())
-    }
+    // NOTE: the requested-model record is deliberately NOT taken here.
+    //
+    // `guardForPool(...)` only builds a generator; its body runs on the first
+    // `next()`, and `context.accountId` is written *inside* that same `next()`
+    // by `resolveApiKey`. Reading it at the top of this body therefore always saw
+    // `undefined`, so `noteRequestedModel` was never called and the ledger check
+    // never ran — the accounts file did not change for two hours while the
+    // feature looked installed. The record happens where the id is actually
+    // known: in `resolveApiKey`, right below.
     try {
       for await (const chunk of this.guard(upstream)) {
         if (chunkHasContent(chunk)) contentSeen = true
@@ -652,6 +653,12 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
         if (context !== undefined && snapshot.sourceAccountId !== undefined) {
           context.accountId = snapshot.sourceAccountId
           context.session = snapshot.session
+          // Record what this call dispatched, now that the paying account and
+          // the model id are both known. This is the earliest point where both
+          // exist, and the ledger row is correlated against this timestamp.
+          if (context.model !== undefined) {
+            deps.noteRequestedModel?.(context.accountId, context.model, Date.now())
+          }
         }
         if (!snapshot.found || snapshot.session === undefined) {
           throw new LlmError(missingCredentialMessage(snapshot), 'MISSING_CREDENTIAL')

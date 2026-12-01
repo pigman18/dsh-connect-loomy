@@ -162,6 +162,7 @@ export {
   createAccountsStore,
   parseAccounts,
   parseBundle,
+  parseMismatchOf,
   routeDisplayName,
   routeForSlot,
   slotForRoute,

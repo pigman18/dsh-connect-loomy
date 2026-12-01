@@ -134,20 +134,87 @@ export const CARD_CSS = `
 .loomy-drawer-credits { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary, #4b5563); }
 .loomy-drawer-check { flex: 0 0 auto; color: var(--dsw-alias-state-success-primary, #15803d); }
 
-/* Account list: one compact line per account (identity · route · badges · action). */
-.loomy-acct-list { display: flex; flex-direction: column; gap: 2px; }
+/* Account list: one card per account (dot · identity · state · points · actions).
+   Modelled on the family's pool card, where a row is a bordered card with a
+   coloured left rail rather than a bare flex line: the state has to be readable
+   at a glance from across the page, and a text badge alone is not. */
+.loomy-acct-list { display: flex; flex-direction: column; gap: 4px; }
 .loomy-acct-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
   min-width: 0;
-  padding: 4px 6px;
-  border-radius: 7px;
+  padding: 6px 8px 6px 0;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.1));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, transparent);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
+  overflow: hidden;
 }
 .loomy-acct-row:hover { background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.08)); }
+/* A benched row keeps its card but loses emphasis: still listed, still yours,
+   just not currently paying for calls. */
+.loomy-acct-row.is-benched { background: var(--dsw-alias-bg-layer-1, transparent); }
+.loomy-acct-row.is-cooling { border-color: var(--dsw-alias-border-l2, rgba(234, 179, 8, 0.45)); }
+/* Left rail: the state colour, the width of the card. */
+.loomy-acct-rail {
+  flex: 0 0 3px;
+  align-self: stretch;
+  border-radius: 8px 0 0 8px;
+  background: transparent;
+}
+.loomy-acct-row.is-cooling .loomy-acct-rail { background: var(--dsw-alias-accent-warning, #d97706); }
+/* Status dot: ok is quiet, cooling is amber, unusable is red. */
+.loomy-acct-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 0;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary, #9ca3af);
+}
+.loomy-acct-dot.is-ok { background: var(--dsw-alias-accent-success, #16a34a); }
+.loomy-acct-dot.is-cooling { background: var(--dsw-alias-accent-warning, #d97706); }
+.loomy-acct-dot.is-unusable { background: var(--dsw-alias-accent-danger, #dc2626); }
+.loomy-acct-main { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.loomy-acct-line { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
+/* State chips: small, pill-shaped, colour-coded — the family's card uses the
+   same "one chip per verdict" shape so the eye scans the column. */
+.loomy-acct-chip {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.loomy-acct-chip.is-cooling {
+  color: var(--dsw-alias-accent-warning, #b45309);
+  background: var(--dsw-alias-accent-warning-bg, rgba(217, 119, 6, 0.14));
+}
+.loomy-acct-chip.is-unusable {
+  color: var(--dsw-alias-accent-danger, #b91c1c);
+  background: var(--dsw-alias-accent-danger-bg, rgba(220, 38, 38, 0.12));
+}
+.loomy-acct-chip.is-mismatch {
+  color: var(--dsw-alias-accent-danger, #b91c1c);
+  background: var(--dsw-alias-accent-danger-bg, rgba(220, 38, 38, 0.12));
+}
+/* Second line: the reason, in the card's small grey voice.
+   One truncated line, with the full sentence on hover: the family's card keeps
+   its rows at a fixed height, and a reason that wraps to three lines pushes
+   every other account off the screen for a fact the user needs once. */
+.loomy-acct-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .loomy-acct-credits {
   flex: 0 0 auto;
   font-variant-numeric: tabular-nums;

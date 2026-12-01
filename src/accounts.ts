@@ -275,13 +275,23 @@ export interface ImportResult {
  */
 export function parseMismatchOf(message: string | undefined): { requested?: string; billed?: string } {
   if (message === undefined) return {}
-  const match = /请求\s*(.+?)\s*，流水记\s*(.+?)。/u.exec(message)
+  // Anchored on the exact sentence `src/index.ts` writes. `请求` also appears in
+  // the prefix ("与请求不一致"), so the pattern must start at the literal
+  // separator that precedes the ids — a looser one captured
+  // "不一致：请求 deepseek-v4-flash-1017" as a model name.
+  const match = /不一致：请求\s*(.+?)\s*，流水记\s*(.+?)。/u.exec(message)
   if (match === null) return {}
   const requested = match[1]?.trim()
   const billed = match[2]?.trim()
+  // A model id never carries the sentence's own punctuation; guard anyway so a
+  // future wording change degrades to "no ids" instead of a bogus row.
+  const clean = (value: string | undefined): string | undefined =>
+    value === undefined || value.length === 0 || /[：，。]/u.test(value) ? undefined : value
+  const safeRequested = clean(requested)
+  const safeBilled = clean(billed)
   return {
-    ...(requested === undefined || requested.length === 0 ? {} : { requested }),
-    ...(billed === undefined || billed.length === 0 ? {} : { billed }),
+    ...(safeRequested === undefined ? {} : { requested: safeRequested }),
+    ...(safeBilled === undefined ? {} : { billed: safeBilled }),
   }
 }
 

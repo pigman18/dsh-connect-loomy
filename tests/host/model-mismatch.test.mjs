@@ -25,6 +25,7 @@ import {
   modelIdentityOf,
   MODEL_MISMATCH_CODE,
   DEFAULT_POOL_COOLDOWN_MS,
+  parseMismatchOf,
 } from '../../lib/index.js'
 
 const S = (letter) => letter.repeat(40)
@@ -207,4 +208,19 @@ test('one healthy account keeps the pool serving while another is benched', asyn
   } finally {
     cleanup()
   }
+})
+
+test('the mismatch message is parsed back into both model ids', () => {
+  // The exact sentence `src/index.ts` writes. It contains 请求 twice ("与请求
+  // 不一致" and "请求 deepseek-…"), which an unanchored pattern captured as the
+  // model name — the card rendered "不一致：请求 deepseek-v4-flash-1017".
+  const message =
+    '上游实际计费模型与请求不一致：请求 deepseek-v4-flash-1017，流水记 spark-x2.6-low。'
+    + '已暂停该账号的轮换，冷却到期后会自动重试。'
+  assert.deepEqual(parseMismatchOf(message), {
+    requested: 'deepseek-v4-flash-1017',
+    billed: 'spark-x2.6-low',
+  })
+  assert.deepEqual(parseMismatchOf(undefined), {})
+  assert.deepEqual(parseMismatchOf('some other reason'), {})
 })
